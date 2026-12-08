@@ -156,6 +156,67 @@ def media_file(path, *, max_bytes=MAX_MEDIA_BYTES):
         yield source
 
 
+LEGACY_VERBS = ("append_completion_note", "resolve_resume_session_id")
+
+
+def storage_interface_supported():
+    """Hermes v0.23.6+ storage interface: completion notes and resume lineage live on repositories, not SessionDB."""
+    try:
+        from persistence_assembly import open_persistence, profile_scope
+        from persistence.conversation.lineage import LineageRepository
+        from persistence.conversation.messages import MessageRepository
+    except ImportError:
+        return False
+    return (callable(open_persistence) and callable(profile_scope)
+            and callable(getattr(MessageRepository, "append_completion_note", None))
+            and callable(getattr(LineageRepository, "resolve_resume_target", None)))
+
+
+def host_storage_supported(session_db_class):
+    """True when the host can resolve resume targets and record completion notes, on either Hermes API."""
+    if all(callable(getattr(session_db_class, name, None)) for name in LEGACY_VERBS):
+        return True  # Hermes v0.22.5 to v0.23.5: SessionDB carries both verbs.
+    return storage_interface_supported()
+
+
+class HostDB:
+    """Hermes v0.23.6 moved resolve_resume_session_id/append_completion_note off the hermes_state.SessionDB
+    stand-in (which keeps get_session/create_session/set_session_title until v0.27). A verb the SessionDB
+    still has is used as before; a missing one goes to the storage interface (opened lazily, closed with
+    this wrapper), the way Hermes' own gateway session store maps them. Everything else goes to the SessionDB."""
+
+    def __init__(self, db, home):
+        self._db = db
+        self._home = home
+        self._persistence = None
+
+    def __getattr__(self, name):
+        return getattr(self._db, name)
+
+    def _storage(self):
+        if self._persistence is None:
+            from persistence_assembly import open_persistence, profile_scope
+            self._persistence = open_persistence(profile_scope(home=self._home))
+        return self._persistence
+
+    def close(self):
+        persistence, self._persistence = self._persistence, None
+        if persistence is not None:
+            persistence.close()
+
+    def resolve_resume_session_id(self, session_id):
+        legacy = getattr(self._db, "resolve_resume_session_id", None)
+        if callable(legacy):
+            return legacy(session_id)
+        return self._storage().lineage.resolve_resume_target(session_id)
+
+    def append_completion_note(self, session_id, admission_id, content, display_kind, metadata):
+        legacy = getattr(self._db, "append_completion_note", None)
+        if callable(legacy):
+            return legacy(session_id, admission_id, content, display_kind, metadata)
+        return self._storage().messages.append_completion_note(session_id, admission_id, content, display_kind, metadata)
+
+
 class Host:
     """Explicit-home access only; background workers never read an ambient profile."""
     def __init__(self, home, profile):
@@ -166,10 +227,14 @@ class Host:
     def database(self):
         from hermes_state_registry import acquire, release
         db = acquire(self.home / "state.db")
+        wrapped = HostDB(db, self.home)
         try:
-            yield db
+            yield wrapped
         finally:
-            release(db)
+            try:
+                wrapped.close()
+            finally:
+                release(db)
 
     def resolve(self, session_id):
         with self.database() as db:

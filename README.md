@@ -15,6 +15,8 @@ and does four things for the app:
   the user proactively. Deliveries are spooled durably, written into the chat's Hermes transcript
   (so the agent knows what it sent), and reported to the BFF, which sends the push. Requires
   Hermes v0.22.5 or newer; on older hosts this part stays inert and the rest keeps working.
+  Since 0.2.4 it also works on Hermes v0.23.6, which moved the completion-note and resume-lineage
+  calls from `hermes_state.SessionDB` to the storage interface (`persistence_assembly`).
   Only cron results and the notify tool reach the app: Hermes' own host notices (gateway
   online/restart pings, warnings) sent to the inbox home channel are dropped (since 0.2.1).
   Every delivery step (target rewrite, spool, transcript write, BFF receipt, retries, drops) is

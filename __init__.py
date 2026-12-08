@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from .channel import Channel
 from .hooks import Hooks
-from .version import __version__
+from .version import __version__ as __version__
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ def load_config(home):
     if not isinstance(url, str) or not isinstance(secret, str) or not secret.strip():
         raise ValueError("missing config fields")
     parsed = urlsplit(url)
-    parsed.port  # Validate malformed/out-of-range ports at configuration time.
+    _ = parsed.port  # Validate malformed/out-of-range ports at configuration time.
     if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username
             or parsed.password or parsed.query or parsed.fragment):
         raise ValueError("invalid BFF URL")

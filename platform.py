@@ -6,7 +6,7 @@ import json
 import logging
 import time
 
-from .delivery import Deliveries, WRAPPER, diagnostic, middleware, parse_target, unwrap
+from .delivery import Deliveries, WRAPPER, diagnostic, host_storage_supported, middleware, parse_target, unwrap
 
 logger = logging.getLogger(__name__)
 CRON_MEDIA_WINDOW = 60
@@ -66,14 +66,13 @@ def register_delivery(ctx, config, home, channel):
     try:
         import fcntl  # noqa: F401 - fail closed without cross-process spool locking
         from hermes_state import SessionDB
-        from hermes_state_registry import acquire, release
+        from hermes_state_registry import acquire, release  # noqa: F401 - require both host lifecycle APIs
         from gateway.config import Platform
         from gateway.platforms.base import BasePlatformAdapter, SendResult
         from gateway.platform_registry import PlatformEntry
         required = ("register_platform", "register_middleware", "register_tool", "on_unload")
         if (not all(callable(getattr(ctx, name, None)) for name in required)
-                or not callable(getattr(SessionDB, "append_completion_note", None))
-                or not callable(getattr(SessionDB, "resolve_resume_session_id", None))
+                or not host_storage_supported(SessionDB)
                 or "cron_deliver_env_var" not in PlatformEntry.__dataclass_fields__):
             raise ValueError("delivery APIs unavailable")
         service = Deliveries(config, home, profile=getattr(ctx, "profile_name", "default"),
