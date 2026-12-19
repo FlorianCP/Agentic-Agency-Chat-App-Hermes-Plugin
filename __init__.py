@@ -78,13 +78,21 @@ def _hermes_version():
 
 
 def register(ctx, **kwargs):
-    """Register approvals, telemetry, and optional delivery independently."""
+    """Register app turns, approvals, telemetry, and optional delivery independently."""
+    turns = None
+    try:
+        from .turns import register_turns
+        turns = register_turns(ctx, _home(ctx))
+    except Exception:
+        logger.warning("Agentic Agency turn instructions unavailable: host plugin RPC or private storage unavailable")
+    is_app_session = turns.is_app_session if turns else None
     approval_section = None
     try:
         from .platform import approval_prompt
         if not callable(getattr(ctx, "on_unload", None)):
             raise ValueError("host lacks prompt lifecycle support")
-        approval_section = ctx.register_system_prompt_section("agentic_agency.approvals", approval_prompt)
+        approval_section = ctx.register_system_prompt_section(
+            "agentic_agency.approvals", lambda info: approval_prompt(info, is_app_session))
         if approval_section is None:
             raise ValueError("host registration not acquired")
         ctx.on_unload(approval_section.dispose)
@@ -113,7 +121,7 @@ def register(ctx, **kwargs):
             ctx.register_hook(name, getattr(observers, name))
             channel.hooks.append(name)
         from .platform import register_delivery
-        register_delivery(ctx, config, home, channel)
+        register_delivery(ctx, config, home, channel, is_app_session)
         channel.start()
     except Exception:
         if channel is not None:

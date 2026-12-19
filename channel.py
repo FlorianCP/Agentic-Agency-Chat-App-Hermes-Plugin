@@ -4,6 +4,7 @@ from collections import deque
 import json
 import threading
 import time
+import urllib.error
 import urllib.request
 
 from .version import __version__
@@ -150,7 +151,9 @@ class Channel:
     def _deliver(self, body):
         try:
             self._post(body)
-        except Exception:
+        except Exception as error:
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()  # The error holds the response open.
             delay = self._backoff
             self._backoff = min(self._backoff * 2, 30.0)
             return delay

@@ -10,11 +10,37 @@ from .delivery import Deliveries, WRAPPER, diagnostic, host_storage_supported, m
 
 logger = logging.getLogger(__name__)
 CRON_MEDIA_WINDOW = 60
+FILE_RULE = (
+    "Files for the app must be shared with the app's media:// outbox convention inside the answer text "
+    "(as the agent rules describe), not as MEDIA: attachments."
+)
+# Hermes adds this to the prompt of a cron run that delivers to this platform. Such a run has no app
+# chat, so it gets no system prompt section. The adapter takes no messages, so no other session has it.
+CRON_DELIVERY_HINT = (
+    "Your final answer is delivered to the user's app automatically. "
+    "Never also notify or send a message with the same content. " + FILE_RULE
+)
 
 
-def approval_prompt(session_info):
-    # Hermes exposes the API platform, but no app-client marker, at prompt render time.
-    if not isinstance(session_info, Mapping) or session_info.get("platform") != "api_server":
+def _app_chat(session_info, is_app_session):
+    # Only chats the app registered. Hermes Desktop chats share the "desktop" platform but are not.
+    return (isinstance(session_info, Mapping) and is_app_session is not None
+            and any(is_app_session(session_info.get(key)) for key in ("conversation_id", "session_id")))
+
+
+def delivery_prompt(session_info, is_app_session=None):
+    if not _app_chat(session_info, is_app_session):
+        return ""
+    return (
+        "Scheduled jobs created from an app chat deliver into that chat automatically. "
+        "Use deliver=\"agentic_agency\" for the user's Assistant inbox. "
+        "A cron job's final answer is already delivered; never also notify with the same content. "
+        + FILE_RULE
+    )
+
+
+def approval_prompt(session_info, is_app_session=None):
+    if not _app_chat(session_info, is_app_session):
         return ""
     return (
         "When the user may be asked to approve a step (deleting or overwriting data, "
@@ -54,7 +80,7 @@ def notify(service, args, **kwargs):
         return json.dumps({"success": False, "error": "Delivery could not be queued; check target and plugin configuration"})
 
 
-def register_delivery(ctx, config, home, channel):
+def register_delivery(ctx, config, home, channel, is_app_session=None):
     """Return None on unsupported hosts, without disturbing telemetry registrations."""
     service = None
     handles = []
@@ -165,9 +191,11 @@ def register_delivery(ctx, config, home, channel):
             validate_config=lambda value: True, is_connected=lambda value: True,
             cron_deliver_env_var="AGENTIC_AGENCY_HOME_CHANNEL", parse_target_ref_fn=parse_target,
             validate_target_ref_fn=service.validate, pii_safe=True, max_message_length=128 * 1024,
+            platform_hint=CRON_DELIVERY_HINT,
             env_enablement_fn=lambda: {"home_channel": {"chat_id": "inbox", "name": "Assistant"}}))
         def delivery_middleware(*args, **kwargs):
-            return middleware(*args, **dict(kwargs, profile_name=getattr(ctx, "profile_name", "default")))
+            return middleware(*args, **dict(kwargs, profile_name=getattr(ctx, "profile_name", "default"),
+                                            is_app_session=is_app_session))
         track(ctx.register_middleware("tool_request", delivery_middleware))
         track(ctx.register_tool("agentic_agency_notify", "agentic_agency", {
             "name": "agentic_agency_notify", "description": DESCRIPTION,
@@ -178,11 +206,8 @@ def register_delivery(ctx, config, home, channel):
             lambda args, **kwargs: notify(service, args, **kwargs), description=DESCRIPTION))
         section = getattr(ctx, "register_system_prompt_section", None)
         if callable(section):
-            track(section("agentic_agency.delivery", "Scheduled jobs created from an app chat deliver into that chat automatically. "
-                "Use deliver=\"agentic_agency\" for the user's Assistant inbox. "
-                "A cron job's final answer is already delivered; never also notify with the same content. "
-                "Files for the app must be shared with the app's media:// outbox convention inside the answer text "
-                "(as the agent rules describe), not as MEDIA: attachments."))
+            track(section("agentic_agency.delivery",
+                          lambda info: delivery_prompt(info, is_app_session)))
         channel.set_delivery(True, service.inbox_session_id)
         service.start()
         return service

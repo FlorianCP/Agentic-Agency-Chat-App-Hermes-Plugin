@@ -10,6 +10,7 @@ import re
 import stat
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -85,9 +86,9 @@ def preview(text):
     return " ".join(text.split())[:512]
 
 
-def atomic_json(path, value):
+def atomic_json(path, value, *, max_bytes=MAX_RECORD_BYTES):
     body = json.dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode()
-    if len(body) > MAX_RECORD_BYTES:
+    if len(body) > max_bytes:
         raise ValueError("delivery record too large")
     temporary = path.with_name("." + path.name + "." + uuid.uuid4().hex)
     try:
@@ -125,11 +126,11 @@ def file_lock(path, *, blocking=True):
         os.close(fd)
 
 
-def read_json(path):
+def read_json(path, *, max_bytes=MAX_RECORD_BYTES):
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     with os.fdopen(fd, "r", encoding="utf-8") as source:
         info = os.fstat(source.fileno())
-        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > MAX_RECORD_BYTES:
+        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > max_bytes:
             raise ValueError("invalid delivery file")
         return json.load(source)
 
@@ -217,6 +218,38 @@ class HostDB:
         return self._storage().messages.append_completion_note(session_id, admission_id, content, display_kind, metadata)
 
 
+# The app lists gateway chats of these sources (the stored `session.list` hides `api_server`).
+APP_SOURCES = ("gui", "local", "desktop")
+INBOX_TITLE = "Assistant"
+
+
+def app_session_row(session, profile):
+    return (bool(session) and session.get("source") in APP_SOURCES
+            and session.get("profile_name") in (None, profile))
+
+
+def new_session_id():
+    return time.strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
+
+
+def title_inbox(db, session_id, previous):
+    """Titles are unique. The inbox of the former API-server connection is hidden now, so it gives up its title."""
+    if previous and previous != session_id:
+        old = db.get_session(previous)
+        if old and old.get("source") == "api_server" and old.get("title") == INBOX_TITLE:
+            try:
+                db.set_session_title(previous, INBOX_TITLE + " (archived)")
+            except ValueError:
+                pass
+    for title in [INBOX_TITLE] + [INBOX_TITLE + " " + str(number) for number in range(2, 10)]:
+        try:
+            db.set_session_title(session_id, title)
+            return
+        except ValueError:
+            # Another chat holds this title.
+            continue
+
+
 class Host:
     """Explicit-home access only; background workers never read an ambient profile."""
     def __init__(self, home, profile):
@@ -239,22 +272,19 @@ class Host:
     def resolve(self, session_id):
         with self.database() as db:
             resolved = db.resolve_resume_session_id(session_id)
-            session = db.get_session(resolved)
-            if (not session or session.get("source") != "api_server"
-                    or session.get("profile_name") not in (None, self.profile)):
-                raise ValueError("target must be an api_server session of this profile")
+            if not app_session_row(db.get_session(resolved), self.profile):
+                raise ValueError("target must be an app chat of this profile")
             return resolved
 
-    def create_inbox(self, session_id):
+    def create_inbox(self, session_id, previous=None):
         if not isinstance(session_id, str) or not TARGET.fullmatch(session_id) or session_id == "inbox":
             raise ValueError("invalid inbox identity")
         with self.database() as db:
             existing = db.get_session(session_id)
-            if existing and (existing.get("source") != "api_server"
-                             or existing.get("profile_name") not in (None, self.profile)):
+            if existing and not app_session_row(existing, self.profile):
                 raise ValueError("inbox identity belongs to another channel")
-            db.create_session(session_id, "api_server", profile_name=self.profile)
-            db.set_session_title(session_id, "Assistant")
+            db.create_session(session_id, "gui", profile_name=self.profile)
+            title_inbox(db, session_id, previous)
 
     def append(self, record):
         with self.database() as db:
@@ -305,7 +335,7 @@ class Deliveries:
                 state = read_json(path)
                 session_id = self.host.resolve(state["inbox_session_id"])
             except FileNotFoundError:
-                session_id = "api_" + str(int(time.time())) + "_" + uuid.uuid4().hex[:8]
+                session_id = new_session_id()
                 # Persist the chosen identity first so a crash cannot create orphan inboxes.
                 atomic_json(path, {"inbox_session_id": session_id})
                 self.host.create_inbox(session_id)
@@ -317,9 +347,9 @@ class Deliveries:
                 try:
                     self.host.create_inbox(session_id)
                 except Exception:
-                    session_id = "api_" + str(int(time.time())) + "_" + uuid.uuid4().hex[:8]
+                    previous, session_id = session_id, new_session_id()
                     atomic_json(path, {"inbox_session_id": session_id})
-                    self.host.create_inbox(session_id)
+                    self.host.create_inbox(session_id, previous)
             self.inbox_session_id = session_id
             self.on_inbox(session_id)
             return session_id
@@ -443,6 +473,8 @@ class Deliveries:
             diagnostic("delivery.post_failed", record, endpoint=path.split("?", 1)[0],
                        status=getattr(error, "code", None), error_type=type(error).__name__, request_id=request_id,
                        attempt=(record or {}).get("attempts", 0) + 1)
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()  # The error holds the response open.
             raise
         with response:
             diagnostic("delivery.post_response", record, endpoint=path.split("?", 1)[0], status=response.status,
@@ -580,19 +612,20 @@ class Deliveries:
             self.thread.join(timeout=1.5)
 
 
-def middleware(tool_name="", args=None, session_id="", **kwargs):
+def middleware(tool_name="", args=None, session_id="", is_app_session=None, **kwargs):
+    """Point the schedules of app chats back at their chat. Other clients' chats (Hermes Desktop
+    too) are not in the app registry and stay untouched."""
     try:
-        from gateway.session_context import get_session_env
         if (tool_name == "cronjob_manage" and isinstance(args, dict)
                 and args.get("action") in ("create", "update")
                 and ((args.get("action") == "create" and args.get("deliver") in (None, "origin"))
                      or (args.get("action") == "update" and args.get("deliver") == "origin"))
-                and get_session_env("HERMES_SESSION_PLATFORM") == "api_server"
-                and TARGET.fullmatch(session_id)):
+                and TARGET.fullmatch(session_id)
+                and is_app_session is not None and is_app_session(session_id)):
             diagnostic("delivery.target_rewritten", session_id=session_id, job_id=args.get("job_id"),
                        profile=kwargs.get("profile_name", "default"), action=args["action"],
                        old_target=args.get("deliver"), new_target="agentic_agency:" + session_id,
-                       reason="api_server_origin")
+                       reason="app_origin")
             return {"args": {**args, "deliver": "agentic_agency:" + session_id}}
     except Exception:
         pass
