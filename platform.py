@@ -6,7 +6,8 @@ import json
 import logging
 import time
 
-from .delivery import Deliveries, WRAPPER, diagnostic, host_storage_supported, middleware, parse_target, unwrap
+from .delivery import (CHAT_PLATFORM, Deliveries, WRAPPER, diagnostic, host_storage_supported, middleware,
+                       parse_target, unwrap)
 
 logger = logging.getLogger(__name__)
 CRON_MEDIA_WINDOW = 60
@@ -50,6 +51,19 @@ def approval_prompt(session_info, is_app_session=None):
         "with no command text or jargon: say what you will do, why it helps, and any relevant loss or "
         "interruption. Never claim it is safe or already approved."
     )
+
+
+def origin_names_chat(session_id):
+    """True where Hermes has consent tiers and a job made now records this chat as its origin.
+    Other hosts keep the explicit chat target."""
+    try:
+        from tools import cronjob_consent  # noqa: F401
+        from gateway.session_context import async_delivery_supported, get_session_env
+        return bool(get_session_env("HERMES_SESSION_PLATFORM") == "local"
+                    and get_session_env("HERMES_SESSION_CHAT_ID") == session_id
+                    and async_delivery_supported())
+    except Exception:
+        return False
 
 
 def cron_job_id(content, metadata):
@@ -109,9 +123,22 @@ def register_delivery(ctx, config, home, channel, is_app_session=None):
             splits_long_messages = True
             MAX_MESSAGE_LENGTH = 128 * 1024
 
+            name_of_platform = "agentic_agency"
+
             def __init__(self, platform_config):
-                super().__init__(config=platform_config, platform=Platform("agentic_agency"))
+                super().__init__(config=platform_config, platform=Platform(self.name_of_platform))
                 self._cron_media = {}
+
+            def destination(self, chat_id, job_id):
+                return chat_id
+
+            def media_route(self, chat_id, job_id):
+                # v0.22.5 cron sends files after text but omits job_id on files.
+                # Admit that fallback only for this chat within 60s of a durable
+                # cron text send; host notices never establish this window.
+                if not job_id and chat_id in self._cron_media:
+                    job_id = self._cron_media[chat_id][1]
+                return chat_id, job_id
 
             async def connect(self, *, is_reconnect=False):
                 try:
@@ -133,6 +160,9 @@ def register_delivery(ctx, config, home, channel, is_app_session=None):
                     return self._ignore_host_send()
                 metadata = dict(metadata if isinstance(metadata, dict) else {}, job_id=job_id)
                 try:
+                    chat_id = await asyncio.to_thread(self.destination, chat_id, job_id)
+                    if chat_id is None:
+                        return self._ignore_host_send()
                     delivery_id = await asyncio.to_thread(service.enqueue, chat_id, content, metadata, source="cron")
                     self._prune_cron_media()
                     if len(self._cron_media) >= 500 and chat_id not in self._cron_media:
@@ -158,12 +188,9 @@ def register_delivery(ctx, config, home, channel, is_app_session=None):
 
             async def _media(self, chat_id, path, metadata):
                 self._prune_cron_media()
-                job_id = cron_job_id(None, metadata)
-                # v0.22.5 cron sends files after text but omits job_id on files.
-                # Admit that fallback only for this chat within 60s of a durable
-                # cron text send; host notices never establish this window.
-                if not job_id and chat_id in self._cron_media:
-                    job_id = self._cron_media[chat_id][1]
+                chat_id, job_id = await asyncio.to_thread(self.media_route, chat_id, cron_job_id(None, metadata))
+                if chat_id is None:
+                    return self._ignore_host_send()
                 if not job_id:
                     diagnostic("delivery.media_rejected", profile=getattr(service, "profile", ""),
                                session_id=(parse_target(chat_id) or (None,))[0], reason="no_cron_identity_within_60s", window_seconds=CRON_MEDIA_WINDOW)
@@ -187,15 +214,39 @@ def register_delivery(ctx, config, home, channel, is_app_session=None):
             async def send_voice(self, chat_id, audio_path, caption=None, reply_to=None, metadata=None, **kwargs):
                 return await self._media(chat_id, audio_path, metadata)
 
+        class ChatAdapter(Adapter):
+            """Answers go into the app chat that made the job. Hermes addresses them to one home
+            channel, so the chat comes from the job."""
+            name_of_platform = CHAT_PLATFORM
+
+            def destination(self, chat_id, job_id):
+                return service.chat_of_job(job_id)
+
+            def media_route(self, chat_id, job_id):
+                if job_id:
+                    return self.destination(chat_id, job_id), job_id
+                # Files without job_id follow the text. With answers for two chats in the
+                # window, the owner is unknown, so the file goes to the inbox.
+                if not self._cron_media:
+                    return chat_id, None
+                latest = max(self._cron_media.items(), key=lambda item: item[1][0])
+                return (latest[0] if len(self._cron_media) == 1 else "inbox"), latest[1][1]
+
         track(ctx.register_platform("agentic_agency", "Assistant", Adapter, lambda: True,
             validate_config=lambda value: True, is_connected=lambda value: True,
             cron_deliver_env_var="AGENTIC_AGENCY_HOME_CHANNEL", parse_target_ref_fn=parse_target,
             validate_target_ref_fn=service.validate, pii_safe=True, max_message_length=128 * 1024,
             platform_hint=CRON_DELIVERY_HINT,
             env_enablement_fn=lambda: {"home_channel": {"chat_id": "inbox", "name": "Assistant"}}))
+        # A parser that claims nothing refuses every explicit target on this platform.
+        track(ctx.register_platform(CHAT_PLATFORM, "Assistant chat", ChatAdapter, lambda: True,
+            validate_config=lambda value: True, is_connected=lambda value: True,
+            cron_deliver_env_var="AGENTIC_AGENCY_CHAT_HOME_CHANNEL", parse_target_ref_fn=lambda ref: None,
+            pii_safe=True, max_message_length=128 * 1024, platform_hint=CRON_DELIVERY_HINT,
+            env_enablement_fn=lambda: {"home_channel": {"chat_id": "this-chat", "name": "This chat"}}))
         def delivery_middleware(*args, **kwargs):
             return middleware(*args, **dict(kwargs, profile_name=getattr(ctx, "profile_name", "default"),
-                                            is_app_session=is_app_session))
+                                            is_app_session=is_app_session, own_chat_route=origin_names_chat))
         track(ctx.register_middleware("tool_request", delivery_middleware))
         track(ctx.register_tool("agentic_agency_notify", "agentic_agency", {
             "name": "agentic_agency_notify", "description": DESCRIPTION,

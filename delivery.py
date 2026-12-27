@@ -40,6 +40,10 @@ MAX_RECORD_BYTES = 256 * 1024
 MAX_SPOOL_BYTES = 64 * 1024 * 1024
 DEDUP_SECONDS = 600
 TARGET = re.compile(r"[A-Za-z0-9_-]{1,256}\Z")
+# The route of a job that answers into the app chat that made it. Its bare name is a home channel
+# for Hermes, so such a job counts as a message to the user's own chat and batches on one card
+# (tools/cronjob_consent.py). The chat comes from the job's origin, never from the model.
+CHAT_PLATFORM = "agentic_agency_chat"
 WRAPPER = re.compile(r'\ACronjob Response: ([^\r\n]+)\n\(job_id: ([^\r\n]*)\)\n-------------\n\n')
 
 
@@ -298,11 +302,14 @@ class Host:
                        outcome="duplicate" if record.get("transcript_written") else "written_or_duplicate")
             return session_id
 
-    def job_name(self, job_id):
+    def job(self, job_id):
         from cron.jobs import get_job, use_cron_store
         with use_cron_store(self.home):
-            job = get_job(job_id)
-            return job.get("name") if job else None
+            return get_job(job_id)
+
+    def job_name(self, job_id):
+        job = self.job(job_id)
+        return job.get("name") if job else None
 
 
 class Deliveries:
@@ -360,6 +367,25 @@ class Deliveries:
             raise ValueError("invalid target")
         inbox = parsed[0] == "inbox"
         return (self.inbox() if inbox else self.host.resolve(parsed[0])), inbox
+
+    def chat_of_job(self, job_id):
+        """The app chat that made the job, else "inbox". None when the job does not name this
+        route: a broadcast to every home channel already reaches the inbox."""
+        try:
+            job = self.host.job(job_id)
+            if job:
+                routes = [job.get(key) for key in ("deliver", "failure_deliver")]
+                names = [name.strip() for value in routes
+                         for name in (value if isinstance(value, list) else str(value or "").split(","))]
+                if CHAT_PLATFORM not in names:
+                    return None
+                origin = job.get("origin") or {}
+                if origin.get("platform") == "local":
+                    return self.host.resolve(origin["chat_id"])
+        except Exception as error:
+            diagnostic("delivery.origin_unavailable", profile=self.profile, job_id=str(job_id)[:128],
+                       error_type=type(error).__name__)
+        return "inbox"
 
     def validate(self, target):
         try:
@@ -612,7 +638,7 @@ class Deliveries:
             self.thread.join(timeout=1.5)
 
 
-def middleware(tool_name="", args=None, session_id="", is_app_session=None, **kwargs):
+def middleware(tool_name="", args=None, session_id="", is_app_session=None, own_chat_route=None, **kwargs):
     """Point the schedules of app chats back at their chat. Other clients' chats (Hermes Desktop
     too) are not in the app registry and stay untouched."""
     try:
@@ -622,11 +648,13 @@ def middleware(tool_name="", args=None, session_id="", is_app_session=None, **kw
                      or (args.get("action") == "update" and args.get("deliver") == "origin"))
                 and TARGET.fullmatch(session_id)
                 and is_app_session is not None and is_app_session(session_id)):
+            # An edit keeps the explicit chat: the job's origin can be another chat.
+            batched = args["action"] == "create" and own_chat_route is not None and own_chat_route(session_id)
+            target = CHAT_PLATFORM if batched else "agentic_agency:" + session_id
             diagnostic("delivery.target_rewritten", session_id=session_id, job_id=args.get("job_id"),
                        profile=kwargs.get("profile_name", "default"), action=args["action"],
-                       old_target=args.get("deliver"), new_target="agentic_agency:" + session_id,
-                       reason="app_origin")
-            return {"args": {**args, "deliver": "agentic_agency:" + session_id}}
+                       old_target=args.get("deliver"), new_target=target, reason="app_origin")
+            return {"args": {**args, "deliver": target}}
     except Exception:
         pass
     return None
