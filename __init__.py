@@ -77,8 +77,23 @@ def _hermes_version():
         return None
 
 
+def _register_phone(ctx, config, home, channel, turns, deliveries):
+    try:
+        from .phone import register_phone
+        phone = register_phone(ctx, config, home, deliveries)
+    except Exception as error:
+        logger.warning("Agentic Agency phone data unavailable: %s", type(error).__name__)
+        return None
+    if phone is not None:
+        # An app chat finds the tool in its first turn after the user turned on phone data.
+        channel.on_hello = phone.probe
+        if turns:
+            turns.on_app_request = phone.probe
+    return phone
+
+
 def register(ctx, **kwargs):
-    """Register app turns, approvals, telemetry, and optional delivery independently."""
+    """Register app turns, approvals, the login question, telemetry, and optional delivery independently."""
     turns = None
     try:
         from .turns import register_turns
@@ -103,6 +118,12 @@ def register(ctx, **kwargs):
             except Exception:
                 pass
         logger.warning("Agentic Agency approvals unavailable: host prompt registration or lifecycle unsupported")
+    logins = None
+    try:
+        from .logins import register_logins
+        logins = register_logins(ctx, is_app_session)
+    except Exception:
+        logger.warning("Agentic Agency login question unavailable: host tool hooks unsupported")
     channel = None
     try:
         home = _home(ctx)
@@ -114,6 +135,8 @@ def register(ctx, **kwargs):
         channel = Channel(config, profile=getattr(ctx, "profile_name", "default"),
                           hermes_version=_hermes_version(),
                           stream_reasoning_deltas=_reasoning_setting())
+        if logins is not None:
+            channel.login_approval = logins.asks
         observers = Hooks(channel)
         # Install cleanup before acquiring hooks or starting a worker.
         ctx.on_unload(channel.stop)
@@ -121,7 +144,10 @@ def register(ctx, **kwargs):
             ctx.register_hook(name, getattr(observers, name))
             channel.hooks.append(name)
         from .platform import register_delivery
-        register_delivery(ctx, config, home, channel, is_app_session)
+        phone = None
+        deliveries = register_delivery(ctx, config, home, channel, is_app_session,
+                                       place_alerts=lambda: phone is not None and phone.has("place_alerts"))
+        phone = _register_phone(ctx, config, home, channel, turns, deliveries)
         channel.start()
     except Exception:
         if channel is not None:

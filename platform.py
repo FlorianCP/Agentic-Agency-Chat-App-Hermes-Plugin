@@ -15,6 +15,8 @@ FILE_RULE = (
     "Files for the app must be shared with the app's media:// outbox convention inside the answer text "
     "(as the agent rules describe), not as MEDIA: attachments."
 )
+# Only when the tool is there.
+PLACE_RULE = "To act at a place, use phone_place_alerts, never a job that polls. "
 # Hermes adds this to the prompt of a cron run that delivers to this platform. Such a run has no app
 # chat, so it gets no system prompt section. The adapter takes no messages, so no other session has it.
 CRON_DELIVERY_HINT = (
@@ -29,14 +31,14 @@ def _app_chat(session_info, is_app_session):
             and any(is_app_session(session_info.get(key)) for key in ("conversation_id", "session_id")))
 
 
-def delivery_prompt(session_info, is_app_session=None):
+def delivery_prompt(session_info, is_app_session=None, place_alerts=False):
     if not _app_chat(session_info, is_app_session):
         return ""
     return (
         "Scheduled jobs created from an app chat deliver into that chat automatically. "
         "Use deliver=\"agentic_agency\" for the user's Assistant inbox. "
         "A cron job's final answer is already delivered; never also notify with the same content. "
-        + FILE_RULE
+        + (PLACE_RULE if place_alerts else "") + FILE_RULE
     )
 
 
@@ -94,8 +96,8 @@ def notify(service, args, **kwargs):
         return json.dumps({"success": False, "error": "Delivery could not be queued; check target and plugin configuration"})
 
 
-def register_delivery(ctx, config, home, channel, is_app_session=None):
-    """Return None on unsupported hosts, without disturbing telemetry registrations."""
+def register_delivery(ctx, config, home, channel, is_app_session=None, place_alerts=lambda: False):
+    """Return None on unsupported hosts, without disturbing telemetry registrations. `place_alerts`: this tool is on."""
     service = None
     handles = []
     def track(handle):
@@ -258,7 +260,7 @@ def register_delivery(ctx, config, home, channel, is_app_session=None):
         section = getattr(ctx, "register_system_prompt_section", None)
         if callable(section):
             track(section("agentic_agency.delivery",
-                          lambda info: delivery_prompt(info, is_app_session)))
+                          lambda info: delivery_prompt(info, is_app_session, place_alerts())))
         channel.set_delivery(True, service.inbox_session_id)
         service.start()
         return service

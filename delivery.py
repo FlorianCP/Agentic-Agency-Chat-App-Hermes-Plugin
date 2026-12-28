@@ -368,6 +368,12 @@ class Deliveries:
         inbox = parsed[0] == "inbox"
         return (self.inbox() if inbox else self.host.resolve(parsed[0])), inbox
 
+    def chat(self, session_id):
+        """The present id of an app chat of this profile, or ValueError."""
+        if not isinstance(session_id, str) or not TARGET.fullmatch(session_id):
+            raise ValueError("not an app chat")
+        return self.host.resolve(session_id)
+
     def chat_of_job(self, job_id):
         """The app chat that made the job, else "inbox". None when the job does not name this
         route: a broadcast to every home channel already reaches the inbox."""

@@ -1,0 +1,500 @@
+{
+  "phone_location": {
+    "name": "phone_location",
+    "description": "Find the user, places near them, or where they were, with their iPhone. For \"nearest ...\" set find: the phone searches Apple Maps. That gives name, address, distance, phone and website. It gives no opening hours, reviews, prices or stock. If the answer needs these, also search Google Maps or the web with the name and the address. A scheduled job gets the last known position and its age. With start it reads the position history: places where the user stayed, and rough trips. For steps or distance walked use phone_health. To act when the user comes near a place, use phone_place_alerts, not a job.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "purpose": {
+          "type": "string",
+          "description": "One short sentence for the user: why. In the user's language, without names of people or places."
+        },
+        "find": {
+          "type": "string",
+          "description": "What to look for near the user, e.g. post office. In the local language"
+        },
+        "precision": {
+          "type": "string",
+          "description": "approximate (about 1 km or more) or exact. With find, leave it out: the search is then exact if the user always allows that, else rough. Set exact only when the answer needs it: the app can ask the user first",
+          "enum": [
+            "approximate",
+            "exact"
+          ]
+        },
+        "start": {
+          "type": "string",
+          "description": "History: first moment, 2027-01-05T12:00 local time or 2027-01-05. Not with find"
+        },
+        "end": {
+          "type": "string",
+          "description": "History: end, same form. Default: now, or the same day"
+        }
+      },
+      "required": [
+        "purpose"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "phone_place_alerts": {
+    "name": "phone_place_alerts",
+    "description": "Act when the user comes near or leaves a place. Never poll the position with a job.\nThe iPhone watches the places itself. It costs nothing while nothing happens. Without changes the tool lists the alerts. For a plain reminder at one fixed place, such as home, use phone_reminders with place. The alert can come some minutes late, and not at all when the user only drives past or closed the app by force. At most 5 alerts.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "purpose": {
+          "type": "string",
+          "description": "One short sentence for the user: why. In the user's language, without names of people or places."
+        },
+        "changes": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "add",
+                  "delete"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "description": "From the list. For delete"
+              },
+              "find": {
+                "type": "string",
+                "description": "Any place of this kind, e.g. post office. In the local language"
+              },
+              "place": {
+                "type": "string",
+                "description": "One fixed place: home, work, or a name that the user saved"
+              },
+              "address": {
+                "type": "string",
+                "description": "One fixed address. With place: also saves it under that name"
+              },
+              "when": {
+                "type": "string",
+                "description": "Default: arrive",
+                "enum": [
+                  "arrive",
+                  "leave"
+                ]
+              },
+              "notify": {
+                "type": "string",
+                "description": "Text that the phone shows at once. Enough for a reminder"
+              },
+              "task": {
+                "type": "string",
+                "description": "Only if you must do something then: the full instruction for a new run of you. It cannot see this chat"
+              },
+              "repeat": {
+                "type": "boolean",
+                "description": "Default false: once, then the alert ends"
+              },
+              "until": {
+                "type": "string",
+                "description": "Last day, YYYY-MM-DD. Default: 30 days"
+              }
+            },
+            "required": [
+              "op"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "purpose"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "phone_calendar": {
+    "name": "phone_calendar",
+    "description": "Read or change the user's iPhone calendar. Without changes it reads. Put all changes in one call. Do not ask for a confirmation in the chat first: the phone asks the user when their setting needs it. It cannot invite guests. Read first to get ids. A change is done only when the status is \"saved\". Then tell the user what was saved, and the warnings. Never repeat a call after \"queued\" or \"unconfirmed\".",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "purpose": {
+          "type": "string",
+          "description": "One short sentence for the user: why. In the user's language, without names of people or places."
+        },
+        "start": {
+          "type": "string",
+          "description": "First day to read, YYYY-MM-DD. Default: today"
+        },
+        "end": {
+          "type": "string",
+          "description": "Last day. Default: 6 days after start"
+        },
+        "query": {
+          "type": "string",
+          "description": "Only events with this text"
+        },
+        "details": {
+          "type": "boolean",
+          "description": "Also notes, link and guests"
+        },
+        "changes": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "add",
+                  "change",
+                  "delete"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "description": "From a read. For change and delete"
+              },
+              "span": {
+                "type": "string",
+                "description": "Repeating event: this (default) or future",
+                "enum": [
+                  "this",
+                  "future"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "start": {
+                "type": "string",
+                "description": "2027-01-08T19:00 local time, or 2027-01-08 for all day"
+              },
+              "end": {
+                "type": "string",
+                "description": "Same form. All day: last day"
+              },
+              "time_zone": {
+                "type": "string",
+                "description": "IANA name, if not the phone's"
+              },
+              "location": {
+                "type": "string"
+              },
+              "notes": {
+                "type": "string"
+              },
+              "calendar": {
+                "type": "string",
+                "description": "Name. Default: the user's default"
+              },
+              "repeat": {
+                "type": "string",
+                "description": "RRULE, e.g. FREQ=WEEKLY;BYDAY=MO;COUNT=10"
+              },
+              "alert_minutes": {
+                "type": [
+                  "integer",
+                  "string"
+                ],
+                "description": "Minutes before the start. Empty text in a change: no alert"
+              }
+            },
+            "required": [
+              "op"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "purpose"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "phone_reminders": {
+    "name": "phone_reminders",
+    "description": "Read or change the user's iPhone reminders. Without changes it reads. Put all changes in one call. Do not ask for a confirmation in the chat first: the phone asks the user when their setting needs it. It can remind at a place, such as home. Read first to get ids. A change is done only when the status is \"saved\". Then tell the user what was saved, and the warnings. Never repeat a call after \"queued\" or \"unconfirmed\".",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "purpose": {
+          "type": "string",
+          "description": "One short sentence for the user: why. In the user's language, without names of people or places."
+        },
+        "list": {
+          "type": "string",
+          "description": "Only this list"
+        },
+        "query": {
+          "type": "string",
+          "description": "Only reminders with this text"
+        },
+        "due_by": {
+          "type": "string",
+          "description": "Only due until this day, YYYY-MM-DD"
+        },
+        "done_since": {
+          "type": "string",
+          "description": "Read completed ones since this day, not open ones"
+        },
+        "changes": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "add",
+                  "change",
+                  "complete",
+                  "delete"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "description": "From a read. Not for add"
+              },
+              "title": {
+                "type": "string"
+              },
+              "due": {
+                "type": "string",
+                "description": "2027-01-08T19:00 local time, or 2027-01-08"
+              },
+              "list": {
+                "type": "string",
+                "description": "Name. Default: the user's default"
+              },
+              "notes": {
+                "type": "string"
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              "repeat": {
+                "type": "string",
+                "description": "RRULE. Needs due"
+              },
+              "place": {
+                "type": "string",
+                "description": "Remind at a place, not at a time: home, work, or a saved name"
+              },
+              "address": {
+                "type": "string",
+                "description": "Place by address. With place: also saves it under that name"
+              },
+              "when": {
+                "type": "string",
+                "description": "With a place. Default: arrive",
+                "enum": [
+                  "arrive",
+                  "leave"
+                ]
+              }
+            },
+            "required": [
+              "op"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "purpose"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "phone_contacts": {
+    "name": "phone_contacts",
+    "description": "Look up one person in the user's iPhone contacts, or add and change contacts.\nIt cannot list all contacts and cannot delete one. For a scheduled job, look the person up now and write the number into the job. If several people match, ask the user which one. For a change, look the person up first and use that id. A change is done only when the status is \"saved\". Never repeat a call after \"queued\" or \"unconfirmed\". Never contact a person unless the user asked for it.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "purpose": {
+          "type": "string",
+          "description": "One short sentence for the user: why. In the user's language, without names of people or places."
+        },
+        "name": {
+          "type": "string",
+          "description": "To look up: name or part of it, at least 2 letters. Not a role such as \"my wife\""
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "phone",
+              "email",
+              "address",
+              "birthday"
+            ]
+          },
+          "description": "To look up: only what you need"
+        },
+        "changes": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "add",
+                  "change"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "description": "From a lookup. For change"
+              },
+              "who": {
+                "type": "string",
+                "description": "For change: the full name from the lookup, as a check"
+              },
+              "first_name": {
+                "type": "string"
+              },
+              "last_name": {
+                "type": "string"
+              },
+              "company": {
+                "type": "string"
+              },
+              "birthday": {
+                "type": "string",
+                "description": "YYYY-MM-DD, or --MM-DD without a year"
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "phone",
+                        "email",
+                        "address"
+                      ]
+                    },
+                    "value": {
+                      "type": "string",
+                      "description": "Empty: remove old"
+                    },
+                    "old": {
+                      "type": "string",
+                      "description": "The value to replace. Without it the value is added"
+                    },
+                    "label": {
+                      "type": "string",
+                      "description": "mobile, home, work or other"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "op"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "purpose"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "phone_alarms": {
+    "name": "phone_alarms",
+    "description": "Set, list or delete alarms and timers that ring on the user's iPhone.\nThey ring in silent mode and in Focus. The tool knows only the alarms of this app. It cannot see or change the alarms of the Clock app: say so if the user means one of them. An alarm is set only when the status is \"saved\". For a quiet reminder use phone_reminders.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "purpose": {
+          "type": "string",
+          "description": "One short sentence for the user: why. In the user's language, without names of people or places."
+        },
+        "changes": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "alarm",
+                  "timer",
+                  "delete"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "description": "From the list. For delete"
+              },
+              "title": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "description": "One alarm: 2027-01-08T06:30, local time"
+              },
+              "time": {
+                "type": "string",
+                "description": "Weekly alarm: 06:30. Needs days"
+              },
+              "days": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "MO",
+                    "TU",
+                    "WE",
+                    "TH",
+                    "FR",
+                    "SA",
+                    "SU"
+                  ]
+                }
+              },
+              "minutes": {
+                "type": "number",
+                "description": "Timer: length"
+              }
+            },
+            "required": [
+              "op"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "purpose"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

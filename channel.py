@@ -43,6 +43,8 @@ class Channel:
         self.thread = None
         self.delivery_platform = False
         self.inbox_session_id = None
+        self.login_approval = lambda: None  # True: Hermes asks before each use of a saved login.
+        self.on_hello = lambda: None  # Runs on the worker at the start and with each heartbeat.
 
     def enqueue(self, event):
         # Fixed work per hook: no encoding, coalescing, file access, or network calls.
@@ -70,7 +72,7 @@ class Channel:
         return {"type": "hello", "ts": time.time(), "hooks": self.hooks,
                 **self.metadata, "stream_reasoning_deltas": self.stream_reasoning_deltas,
                 "dropped_events": dropped, "delivery_platform": delivery_platform,
-                "inbox_session_id": inbox_session_id}
+                "inbox_session_id": inbox_session_id, "login_approval": self.login_approval()}
 
     def start(self):
         self.thread = threading.Thread(target=self._run, daemon=True, name="agentic-agency-bff")
@@ -166,10 +168,12 @@ class Channel:
         pending = None
         retry_at = 0
         initial_hello = True
+        self.on_hello()
         while not self._stop.is_set():
             now = time.monotonic()
             if now >= heartbeat:
                 self.enqueue(self.hello())
+                self.on_hello()
                 heartbeat = now + 60
             if pending is not None and now < retry_at:
                 # Wake for heartbeats without shortening the network backoff.

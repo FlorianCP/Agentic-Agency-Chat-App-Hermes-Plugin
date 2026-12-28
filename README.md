@@ -2,7 +2,7 @@
 
 `agentic_agency` is the Hermes Agent plugin of the Agentic Agency Chat iOS app. It runs inside
 Hermes next to the Agentic Agency BFF (binaries: https://github.com/FlorianCP/Agentic-Agency-Chat-App-BFF)
-and does four things for the app:
+and does these things for the app:
 
 - forwards the served provider and model of each main-loop model call (`post_api_request` hook),
   so the app can show which model answered (the Hermes API no longer reports it since v0.22.3);
@@ -25,6 +25,14 @@ and does four things for the app:
 - since 0.2.3, asks the agent (API sessions such as app chats only) to explain a step that may need approval in one or two
   plain sentences, in the user's language, before it runs: what it will do, why it helps, and any
   loss or interruption. Hermes still decides when approval is needed and runs the approve/deny flow.
+- since 0.4.0, gives the agent tools for data on the user's iPhone: Health, location, place alerts,
+  calendar, reminders, contacts and alarms. A tool exists only when the user switched on that ability
+  in the app. The user picks "Ask each time" or "Always allow" for each ability. The phone checks this
+  choice again before it answers. The plugin does not log the data. Needs Hermes v1.1.1 or newer and
+  BFF 0.31.0.
+- since 0.4.0, asks the user before Hermes fills a saved login into a website. "Always" is stored for
+  one login on its own websites. A scheduled task can use a login only after "Always". The plugin never
+  reads the password.
 
 Events go to the BFF on localhost (`POST /v1/plugin/events`, `/v1/plugin/deliveries`,
 `/v1/plugin/media`) with a dedicated secret that is separate from the app's pairing token. A hook

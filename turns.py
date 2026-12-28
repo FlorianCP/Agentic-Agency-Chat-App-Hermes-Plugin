@@ -85,6 +85,7 @@ class Turns:
         self.registry = self.root / "app_sessions.json"
         self._active = OrderedDict()  # turn_id -> instructions of a running turn
         self._lock = threading.Lock()
+        self.on_app_request = lambda: None  # Runs before each app turn, when the app calls an RPC.
 
     # Registry
 
@@ -112,6 +113,7 @@ class Turns:
 
     def rpc_register(self, params, *, session_id=None, **kwargs):
         self.register_session(session_id)
+        self.on_app_request()
         return {"status": "registered"}
 
     def rpc_instructions(self, params, *, session_id=None, **kwargs):
@@ -122,6 +124,7 @@ class Turns:
         if not isinstance(instructions, str) or not 0 < len(instructions) <= MAX_INSTRUCTIONS:
             raise ValueError("invalid instructions")
         self.register_session(session_id)
+        self.on_app_request()
         self._prune()
         atomic_json(self._path(submission_id), {
             "submission_id": submission_id, "session_id": session_id,
