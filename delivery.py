@@ -16,6 +16,7 @@ import urllib.request
 import uuid
 
 from .channel import _NoRedirect
+from .reply_preview import readable_reply
 
 # Hermes gateway.log admits hermes_plugins.* component loggers at INFO.
 logger = logging.getLogger("hermes_plugins.agentic_agency.delivery")
@@ -83,11 +84,7 @@ def transcript(text, source, job_name=None, attachment=False):
 
 
 def preview(text):
-    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
-    text = re.sub(r"media://\S+", "[attachment]", text)
-    text = re.sub(r"https?://\S+", "", text)
-    text = re.sub(r"[`*_#>~]", "", text)
-    return " ".join(text.split())[:512]
+    return readable_reply(text)[:512]
 
 
 def atomic_json(path, value, *, max_bytes=MAX_RECORD_BYTES):
