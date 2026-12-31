@@ -30,6 +30,10 @@ and does these things for the app:
   in the app. The user picks "Ask each time" or "Always allow" for each ability. The phone checks this
   choice again before it answers. The plugin does not log the data. Needs Hermes v1.1.1 or newer and
   BFF 0.31.0.
+- since 0.5.0, gives the agent the tool `secret_key`: it calls a web API with a key that the agent cannot read.
+  The key service of BFF v0.32.0 or newer (macOS only, optional) keeps the keys under its own macOS user and
+  sends the request. The user enters each key in the app and decides if changes need a question. Without the key
+  service Hermes does not see this tool.
 - since 0.4.0, asks the user before Hermes fills a saved login into a website. "Always" is stored for
   one login on its own websites. A scheduled task can use a login only after "Always". The plugin never
   reads the password.

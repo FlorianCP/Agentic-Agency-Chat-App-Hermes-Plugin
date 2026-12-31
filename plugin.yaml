@@ -1,5 +1,5 @@
 name: agentic_agency
-version: 0.4.1
+version: 0.5.0
 description: Agentic Agency runtime, reasoning, and scheduled delivery bridge
 provides_tools:
   - agentic_agency_notify
@@ -10,6 +10,7 @@ provides_tools:
   - phone_reminders
   - phone_contacts
   - phone_alarms
+  - secret_key
 provides_hooks:
   - pre_llm_call
   - post_api_request

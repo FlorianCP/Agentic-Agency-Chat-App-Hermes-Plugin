@@ -190,8 +190,12 @@ def stricter(*levels):
 def _stopped():
     """True after the user pressed Stop: then the phone must not get a notification."""
     try:
-        from tools.context import is_interrupted
-        return bool(is_interrupted())
+        from tools import context
+        if context.is_interrupted():
+            return True
+        # The end of the turn clears the interrupt. This mark stays for a call that Hermes gave up.
+        gone = context.call_abandoned.get() if hasattr(context, "call_abandoned") else None
+        return gone is not None and gone.is_set()
     except Exception:
         return False
 

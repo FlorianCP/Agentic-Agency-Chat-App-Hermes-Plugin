@@ -1,5 +1,6 @@
 """Agentic Agency Hermes companion. Registration is the only host-facing entry point."""
 
+from functools import partial
 import json
 import logging
 import os
@@ -77,19 +78,41 @@ def _hermes_version():
         return None
 
 
-def _register_phone(ctx, config, home, channel, turns, deliveries):
+def _register_phone(ctx, config, home, deliveries):
     try:
         from .phone import register_phone
-        phone = register_phone(ctx, config, home, deliveries)
+        return register_phone(ctx, config, home, deliveries)
     except Exception as error:
         logger.warning("Agentic Agency phone data unavailable: %s", type(error).__name__)
         return None
-    if phone is not None:
-        # An app chat finds the tool in its first turn after the user turned on phone data.
-        channel.on_hello = phone.probe
-        if turns:
-            turns.on_app_request = phone.probe
-    return phone
+
+
+def _register_keys(ctx, config, home, turns, logins):
+    try:
+        from .keys import register_keys
+        login_rule = None
+        is_app_session = turns.is_app_session if turns else None
+        if logins is not None:
+            from .logins import prompt
+            login_rule = partial(prompt, is_app_session=is_app_session)
+        return register_keys(ctx, config, home, is_app_session=is_app_session, login_rule=login_rule)
+    except Exception as error:
+        logger.warning("Agentic Agency secret keys unavailable: %s", type(error).__name__)
+        return None
+
+
+def _probe_with(channel, turns, tools):
+    """An app chat finds a tool in its first turn after the user turned it on."""
+    tools = [tool for tool in tools if tool is not None]
+    if not tools:
+        return
+
+    def probe():
+        for tool in tools:
+            tool.probe()
+    channel.on_hello = probe
+    if turns:
+        turns.on_app_request = probe
 
 
 def register(ctx, **kwargs):
@@ -147,7 +170,8 @@ def register(ctx, **kwargs):
         phone = None
         deliveries = register_delivery(ctx, config, home, channel, is_app_session,
                                        place_alerts=lambda: phone is not None and phone.has("place_alerts"))
-        phone = _register_phone(ctx, config, home, channel, turns, deliveries)
+        phone = _register_phone(ctx, config, home, deliveries)
+        _probe_with(channel, turns, (phone, _register_keys(ctx, config, home, turns, logins)))
         channel.start()
     except Exception:
         if channel is not None:
