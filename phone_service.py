@@ -19,6 +19,7 @@ from .channel import _NoRedirect
 from .delivery import diagnostic
 from .phone_changes import WORD, ChangeLedger, outcome_of
 from .phone_fields import change_notes
+from .profile import HEADER, sender
 
 logger = logging.getLogger(__name__)
 
@@ -123,15 +124,14 @@ class CompanionError(Exception):
 
 
 class Companion:
-    def __init__(self, config):
+    def __init__(self, config, profile="default"):
         self.url = config["bff_url"].rstrip("/")
-        self._secret = config["secret"]
+        self.headers = {"Authorization": "Bearer " + config["secret"], "Content-Type": "application/json", HEADER: profile}
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
     def call(self, path, body=None, *, timeout=HTTP_TIMEOUT):
         data = None if body is None else json.dumps(body, allow_nan=False).encode()
-        request = urllib.request.Request(self.url + path, data=data, method="GET" if data is None else "POST", headers={
-            "Authorization": "Bearer " + self._secret, "Content-Type": "application/json"})
+        request = urllib.request.Request(self.url + path, data=data, method="GET" if data is None else "POST", headers=self.headers)
         try:
             with self.opener.open(request, timeout=timeout) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
@@ -174,6 +174,16 @@ class Companion:
 
     def request_result(self, request_id, *, timeout=HTTP_TIMEOUT):
         return self.call(REQUESTS + "/" + urllib.parse.quote(request_id, safe=""), timeout=timeout)
+
+
+MAX_SOURCE_SESSION = 200  # The key service drops a longer id. Phone data takes 256, so 200 fits both.
+
+
+def source_field(session_id):
+    """`{"source_session_id": ...}`, or {} when the companion cannot use the id."""
+    if isinstance(session_id, str) and 0 < len(session_id) <= MAX_SOURCE_SESSION and all(33 <= ord(char) <= 126 for char in session_id):
+        return {"source_session_id": session_id}
+    return {}
 
 
 def level_of(levels, service, capability):
@@ -343,17 +353,19 @@ class PhoneService:
             return self.plain(error.code if error.code in ("disabled", "paused", OUTDATED) else "companion_unreachable"), None
 
     def _reader(self, session_id):
-        """Who reads the copy: the scheduled task, or the chat."""
+        """Who reads the copy: the scheduled task, or the chat. Each with its assistant."""
+        source = source_field(session_id)
         try:
             job = self.ctx.current_cron_execution()
             if job is not None and job.job_id:
-                return {"job_id": str(job.job_id), "job_name": str(job.job_name or "")[:200]}
+                return {"job_id": str(job.job_id), "job_name": str(job.job_name or "")[:200], "profile": sender(self.ctx), **source}
         except Exception:
             pass  # An older host.
-        return {"session_id": session_id} if isinstance(session_id, str) and session_id else {}
+        return {"session_id": session_id, "profile": sender(self.ctx), **source} if isinstance(session_id, str) and session_id else {}
 
-    def _message(self, purpose, args):
-        message = {"v": 1, "service": self.name, "purpose": purpose, "args": args}
+    def _message(self, purpose, args, session_id=None):
+        # Only companion requests name the session. Live questions to an open app do not.
+        message = {"v": 1, "service": self.name, "purpose": purpose, "args": args, "profile": sender(self.ctx), **source_field(session_id)}
         capability = self.capability(args)
         if not self.unnamed or capability != self.capabilities[0]:
             message["capability"] = capability
@@ -375,7 +387,7 @@ class PhoneService:
 
     def _ask_companion(self, purpose, args, extra, copy, session_id):
         """Notify the phone and wait a moment. Then use the best data that there is."""
-        message = self._message(purpose, args)
+        message = self._message(purpose, args, session_id)
         if not self.unnamed and "session_id" in self._reader(session_id):
             message["user_asked"] = True  # A chat, not a scheduled task: the phone can get more silent pushes.
         try:
@@ -501,6 +513,7 @@ class PhoneService:
 
     def _change_wait(self, body, args, level, session_id, lost):
         """Give the change to the companion, and wait a moment for a phone that wakes up."""
+        body = {**body, **source_field(session_id)}  # The live question above sent no session.
         request_id, refusal, sent = None, None, self.clock()
         while request_id is None:
             try:

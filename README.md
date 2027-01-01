@@ -37,6 +37,8 @@ and does these things for the app:
 - since 0.4.0, asks the user before Hermes fills a saved login into a website. "Always" is stored for
   one login on its own websites. A scheduled task can use a login only after "Always". The plugin never
   reads the password.
+- since 0.6.0, tells the BFF which Hermes profile a message comes from. The app shows each profile as an assistant of
+  its own. Install the plugin in each profile that the app shows. Needs BFF 0.34.0 for more than one assistant.
 
 Events go to the BFF on localhost (`POST /v1/plugin/events`, `/v1/plugin/deliveries`,
 `/v1/plugin/media`) with a dedicated secret that is separate from the app's pairing token. A hook
@@ -55,7 +57,6 @@ Install pinned to the full release commit, never a moving branch:
 ```sh
 export HERMES_HOME=/path/to/the/profile/home
 hermes plugins install FlorianCP/Agentic-Agency-Chat-App-Hermes-Plugin --ref <full-40-char-commit> --no-enable
-hermes plugins enable agentic_agency
 ```
 
 Then create `$HERMES_HOME/agentic_agency/plugin.json` with mode 0600 (directory 0700):
@@ -73,16 +74,23 @@ plugins:
   stream_reasoning_deltas: true
 ```
 
-Restart the Hermes gateway to load the plugin, then confirm in the BFF capabilities that the
-plugin reports `connected: true` with the expected version. A missing or wrongly permissioned
+Then load the plugin in this profile. The Hermes gateway needs no restart:
+
+```sh
+hermes plugins disable agentic_agency
+hermes plugins enable agentic_agency
+```
+
+If the Hermes dashboard runs as its own service, restart it, because it loads the plugin too. Then confirm in the BFF capabilities that the plugin reports `connected: true` with the expected
+version, and that `plugin.profiles` lists each profile. A missing or wrongly permissioned
 config file leaves the plugin inert with a single warning. Scheduled delivery needs no extra
 configuration; if the profile restricts `platform_toolsets`, add `agentic_agency` to the relevant
 lists and keep `cronjob` for `api_server`.
 
 ## Update and removal
 
-- Update: `hermes plugins install FlorianCP/Agentic-Agency-Chat-App-Hermes-Plugin --force --ref <new-full-commit>`,
-  then restart the gateway.
+- Update: `hermes plugins install FlorianCP/Agentic-Agency-Chat-App-Hermes-Plugin --force --ref <new-full-commit>`
+  in each profile, then "disable" and "enable" as above.
 - Disable: `hermes plugins disable agentic_agency`. Remove: `hermes plugins remove agentic_agency`,
   then delete `$HERMES_HOME/agentic_agency/` (config, delivery spool and state) and remove
   `plugin.secret` from the BFF config.

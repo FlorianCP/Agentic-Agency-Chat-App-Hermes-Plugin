@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from .channel import Channel
 from .hooks import Hooks
+from .profile import sender
 from .version import __version__ as __version__
 
 logger = logging.getLogger(__name__)
@@ -115,6 +116,18 @@ def _probe_with(channel, turns, tools):
         turns.on_app_request = probe
 
 
+def _warn_missing_config(ctx, home):
+    """A new profile has the plugin, but not its own copy of the file."""
+    path = Path(home) / "agentic_agency" / "plugin.json"
+    name = sender(ctx)
+    if name == "default":
+        logger.warning("Agentic Agency plugin inert: %s is missing. Follow PLUGIN.md of the companion, section Configuration and installation.", path)
+        return
+    logger.warning("Agentic Agency plugin inert in profile %s: %s is missing. Copy the file from the default profile with mode 0600. "
+                   "Then run `hermes -p %s plugins disable agentic_agency` and `hermes -p %s plugins enable agentic_agency`.",
+                   name, path, name, name)
+
+
 def register(ctx, **kwargs):
     """Register app turns, approvals, the login question, telemetry, and optional delivery independently."""
     turns = None
@@ -147,7 +160,7 @@ def register(ctx, **kwargs):
         logins = register_logins(ctx, is_app_session)
     except Exception:
         logger.warning("Agentic Agency login question unavailable: host tool hooks unsupported")
-    channel = None
+    channel = home = None
     try:
         home = _home(ctx)
         config = load_config(home)
@@ -173,8 +186,11 @@ def register(ctx, **kwargs):
         phone = _register_phone(ctx, config, home, deliveries)
         _probe_with(channel, turns, (phone, _register_keys(ctx, config, home, turns, logins)))
         channel.start()
-    except Exception:
+    except Exception as error:
         if channel is not None:
             channel.stop()
+        if isinstance(error, FileNotFoundError) and home is not None and channel is None:
+            _warn_missing_config(ctx, home)
+            return
         # One warning per registration, with no exception/config content or secret.
         logger.warning("Agentic Agency plugin inert: check private plugin.json and host hook support")

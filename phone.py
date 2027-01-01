@@ -16,6 +16,7 @@ from .phone_location import PhoneLocation
 from .phone_place_alerts import PhonePlaceAlerts
 from .phone_reminders import PhoneReminders
 from .phone_service import Companion, CompanionError, level_of
+from .profile import sender
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ class PhoneTools:
         self.ctx = ctx
         self.root = Path(home) / "agentic_agency"
         self.marker = self.root / "phone_data.json"
-        self.companion = companion or Companion(config)
+        self.companion = companion or Companion(config, sender(ctx))
         self.ledger = ChangeLedger(self.root)
         self._lock = threading.Lock()
         self._waiting = {service.key(): service for service in services}

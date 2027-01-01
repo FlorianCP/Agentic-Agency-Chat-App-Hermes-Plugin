@@ -18,7 +18,8 @@ import urllib.parse
 import urllib.request
 
 from .delivery import atomic_json, diagnostic, private_dir
-from .phone_service import OUTDATED, Companion, CompanionError, _stopped
+from .phone_service import OUTDATED, Companion, CompanionError, _stopped, source_field
+from .profile import sender
 
 logger = logging.getLogger(__name__)
 
@@ -150,8 +151,7 @@ class KeysError(CompanionError):
 class KeysCompanion(Companion):
     def call(self, path, body=None, *, timeout=HTTP_TIMEOUT):
         data = None if body is None else json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
-        request = urllib.request.Request(self.url + path, data=data, method="GET" if data is None else "POST", headers={
-            "Authorization": "Bearer " + self._secret, "Content-Type": "application/json"})
+        request = urllib.request.Request(self.url + path, data=data, method="GET" if data is None else "POST", headers=self.headers)
         try:
             with self.opener.open(request, timeout=timeout) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
@@ -365,8 +365,9 @@ def outcome(answer):
 class SecretKey:
     """The tool. One call never sends the same request twice."""
 
-    def __init__(self, companion, *, is_app_session=None, clock=time.monotonic, sleep=time.sleep, stopped=_stopped):
+    def __init__(self, companion, *, is_app_session=None, profile="default", clock=time.monotonic, sleep=time.sleep, stopped=_stopped):
         self.companion = companion
+        self.profile = profile
         self.is_app_session = is_app_session or (lambda session_id: False)
         self.clock, self.sleep, self.stopped = clock, sleep, stopped
 
@@ -395,6 +396,7 @@ class SecretKey:
             return outcome(self._status(request_id, 0)) or plain("waiting", request_id=request_id)
         if self.stopped():
             return plain("stopped")
+        message = {**message, "profile": self.profile, **source_field(session_id)}
         # The app shows the question in this chat. A scheduled task or another channel has no chat in the app.
         if isinstance(session_id, str) and session_id and self.is_app_session(session_id):
             message = {**message, "session_id": session_id}
@@ -455,8 +457,8 @@ class KeyTools:
         self.ctx = ctx
         self.root = Path(home) / "agentic_agency"
         self.marker = self.root / "secret_keys.json"
-        self.companion = companion or KeysCompanion(config)
-        self.tool = SecretKey(self.companion, is_app_session=is_app_session)
+        self.companion = companion or KeysCompanion(config, sender(ctx))
+        self.tool = SecretKey(self.companion, is_app_session=is_app_session, profile=sender(ctx))
         self.clock = clock
         self._lock = threading.Lock()
         self._handle = None
